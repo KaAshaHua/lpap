@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ['v[0-9]+.[0-9]+.[0-9]+', dev, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive   # libs/clipy
+
+      - uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # pytest will warn if not founf any tests
+      - name: Run tests
+        run: uv run pytest
+
+      - name: Require tests for source changes
+        if: startsWith(github.base_ref, 'v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          files=$(gh pr diff "$PR" --name-only)
+          if grep -q '^src/' <<<"$files" && ! grep -q '^tests/' <<<"$files"; then
+            echo "::error::src/ changed without tests/. PR is kept open for manual review."
+            exit 1
+          fi
+
+  automerge:
+    needs: test
+    # Only merge into version branch, never merge into dev or main
+    if: >-
+      startsWith(github.base_ref, 'v') &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+    steps:
+      - name: Squash and merge
+        run: gh pr merge "$PR" --squash --match-head-commit "${{ github.event.pull_request.head.sha }}"
+
+      # "Close #N" only close issue when merge into default branch
+      - name: Close linked issues
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          grep -oiE '\b(close[sd]?|fix(es|ed)?|resolve[sd]?):? +#[0-9]+' <<<"$BODY" \
+            | grep -oE '[0-9]+$' | sort -u \
+            | while read -r n; do
+                gh issue close "$n" --comment "Merged by #$PR into ${{ github.base_ref }}"
+              done || true
