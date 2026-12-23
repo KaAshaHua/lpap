@@ -3,8 +3,14 @@ import math
 import numpy as np
 
 __all__ = [
-    "RandomAttack"
+    "SYMMETRIC_ATTACK",
+    "ASYMMETRIC_ATTACK",
+    "RandomAttack",
+    "BinaryRandomAttack"
 ]
+
+SYMMETRIC_ATTACK = "symmetric"
+ASYMMETRIC_ATTACK = "asymmetric"
 
 class _Attack(abc.ABC):
     def __init__(self,
@@ -52,11 +58,11 @@ class _Attack(abc.ABC):
         return math.floor(n * flip_ratio)
 
     @abc.abstractmethod
-    def _symmetric(self):
+    def _symmetric(self, candidates):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def _asymmetric(self):
+    def _asymmetric(self, candidates):
         raise NotImplementedError 
 
     @abc.abstractmethod
@@ -80,12 +86,34 @@ class RandomAttack(_Attack):
 
         return y_train_copy[flip_idx], flip_idx
 
-    def _symmetric(self):
-        return super()._symmetric()
+    def _symmetric(self, candidates):
+        return super()._symmetric(candidates)
 
-    def _asymmetric(self):
-        return super()._asymmetric()
+    def _asymmetric(self, candidates):
+        return super()._asymmetric(candidates)
 
     def attack(self):
         return super().attack() 
+
+class BinaryRandomAttack(RandomAttack):
+    def __init__(self, X_train, y_train, flip_ratio, mode, src_class, tar_class, seed):
+        super().__init__(X_train, y_train, flip_ratio, mode, src_class, tar_class, seed)
+
+    def _symmetric(self, candidates):
+        return 1 - candidates
+
+    def _asymmetric(self, candidates):
+        for i, _ in enumerate(candidates):
+            candidates[i] = self.tar_class
+        return candidates
+
+    def attack(self):
+        candidates, flip_idx = self._random_samples()
+
+        if self.mode == SYMMETRIC_ATTACK:
+            return self._symmetric(candidates), flip_idx
+        elif self.mode == ASYMMETRIC_ATTACK:
+            return self._asymmetric(candidates), flip_idx
+        else:
+            raise ValueError(f"Do not have mode {self.mode}")
     
